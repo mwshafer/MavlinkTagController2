@@ -91,6 +91,7 @@ CommandHandler::CommandHandler(MavlinkSystem* mavlink, TelemetryCache* telemetry
 
     using namespace std::placeholders;
     _mavlink->subscribeToMessage(MAVLINK_MSG_ID_TUNNEL, std::bind(&CommandHandler::_handleTunnelMessage, this, _1));
+    _mavlink->subscribeToMessage(MAVLINK_MSG_ID_COMMAND_LONG, std::bind(&CommandHandler::_handleCommandLong, this, _1));
 }
 
 CommandHandler::~CommandHandler()
@@ -2498,6 +2499,75 @@ void CommandHandler::_handleTunnelMessage(const mavlink_message_t& message)
         logDebug() << formatString("%s request_id:%u queued behind %zu command(s)",
                                    TunnelProtocolLog::commandName(header.command).c_str(), header.request_id, ahead);
     }
+}
+
+void CommandHandler::_handleCommandLong(const mavlink_message_t& message)
+{
+    mavlink_command_long_t commandLong;
+
+    mavlink_msg_command_long_decode(&message, &commandLong);
+
+    // mavlink-router also delivers commands addressed to other components; answer only our own, and only from the GCS.
+    if (commandLong.target_system != _mavlink->ourSystemId() || commandLong.target_component != _mavlink->ourComponentId()
+            || message.sysid != _mavlink->gcsSystemId()) {
+        return;
+    }
+
+    auto sendAck = [mavlink = _mavlink, command = commandLong.command, targetSystem = message.sysid, targetComponent = message.compid](MAV_RESULT result) {
+        mavlink_command_ack_t ack {};
+        ack.command          = command;
+        ack.result           = result;
+        ack.target_system    = targetSystem;
+        ack.target_component = targetComponent;
+
+        mavlink_message_t ackMessage;
+        mavlink_msg_command_ack_encode(mavlink->ourSystemId().value(), mavlink->ourComponentId(), &ackMessage, &ack);
+        mavlink->sendMessage(ackMessage);
+    };
+
+    if (commandLong.command != MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN || commandLong.param2 != 2.0f) {
+        logDebug() << "COMMAND_LONG unsupported - command:" << commandLong.command << "param2:" << commandLong.param2;
+        sendAck(MAV_RESULT_UNSUPPORTED);
+        return;
+    }
+
+    const uint16_t heartbeatStatus = _mavlink->heartbeatStatus();
+    bool commandActive;
+    {
+        std::lock_guard<std::mutex> lock(_commandQueueMutex);
+        commandActive = _commandRunning || !_commandQueue.empty();
+    }
+    if ((heartbeatStatus != HEARTBEAT_STATUS_IDLE && heartbeatStatus != HEARTBEAT_STATUS_HAS_TAGS) || commandActive) {
+        logError() << "Shutdown rejected - heartbeat status:" << heartbeatStatus << "command active:" << commandActive;
+        _mavlink->sendStatusText("Controller shutdown rejected: controller is busy", MAV_SEVERITY_WARNING);
+        sendAck(MAV_RESULT_TEMPORARILY_REJECTED);
+        return;
+    }
+
+    // A dev or SITL host must never be powered off by the GCS.
+    if (!isRunningOnRPi()) {
+        logDebug() << "Shutdown ignored: not running on the rPi";
+        _mavlink->sendStatusText("Controller shutdown ignored: not running on the rPi", MAV_SEVERITY_WARNING);
+        sendAck(MAV_RESULT_DENIED);
+        return;
+    }
+
+    // The service user has passwordless sudo on Raspberry Pi OS. Run off the receive thread, which also serves
+    // the autopilot HEARTBEAT. systemd then stops this service as it would for `systemctl stop`.
+    logDebug() << "Shutdown requested by GCS";
+    std::thread([mavlink = _mavlink, sendAck]() {
+        const int status = std::system("sudo -n systemctl --no-block poweroff");
+        if (status == 0) {
+            mavlink->sendStatusText("Controller shutting down", MAV_SEVERITY_NOTICE);
+            sendAck(MAV_RESULT_ACCEPTED);
+        } else {
+            const int exitCode = (status != -1 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+            logError() << "Shutdown failed: 'sudo -n systemctl --no-block poweroff' exit code:" << exitCode;
+            std::string statusText = formatString("Controller shutdown failed (exit code %d)", exitCode);
+            mavlink->sendStatusText(statusText, MAV_SEVERITY_ERROR);
+            sendAck(MAV_RESULT_FAILED);
+        }
+    }).detach();
 }
 
 void CommandHandler::_commandThreadMain()

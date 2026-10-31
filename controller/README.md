@@ -65,6 +65,7 @@ configured. Table of both: [simulator/README.md](../simulator/README.md#controll
 | | |
 | --- | --- |
 | GCS ⇄ controller | MAVLink tunnel, messages from `TunnelProtocol.h` (`StartDetection`, `StartCollection_t`, `StartCollectionSlice_t`, `FinishCollection_t`, `BearingResult_t`, pulse reports). Every GCS command carries a `request_id`; the ACK echoes it and a retried command is answered with the original ACK. The heartbeat advertises `TUNNEL_PROTOCOL_VERSION`; TagTracker requires an exact match |
+| GCS → controller (`COMMAND_LONG`) | `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param2 = 2 powers off the Pi when idle (see [setup/README.md](../setup/README.md#shutdown)); other commands addressed to the controller are answered `MAV_RESULT_UNSUPPORTED` |
 | Detector → controller | TTDP over UDP on `CommandHandler::kPulseUdpPort` (see [shared/README.md](../shared/README.md#ttdp-detector-protocol)) |
 | Spawned processes | `airspyhf_zeromq_rx -Z -f <radio_center+0.010> -a 768000 -g off -m on` (centre from `StartDetectionInfo_t::radio_center_frequency_hz`), `airspyhf_decimator --input-rate 768000 --shift-khz 10 --ports 10000,10001`, `pulse_detector.py --tag-id … --k <tag K> …` (one per tag), or `iq_simulator.py` in simulator mode |
 

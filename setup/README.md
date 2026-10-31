@@ -94,5 +94,14 @@ session) and announces it to the GCS as `Pi clock set to GPS time (+N s)`.
 `CLOCK_SYNC` lines in the log say what it did or why it is waiting. Details:
 [SYSTEM_OVERVIEW.md](../docs/design/SYSTEM_OVERVIEW.md#time-base).
 
+## Shutdown
+
+TagTracker can power off the Pi before the battery is pulled. The GCS sends
+`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` (param2 = 2) to the controller's component,
+which runs `sudo -n systemctl --no-block poweroff`. This relies on the `pi` user's
+passwordless sudo (the Raspberry Pi OS default). The controller refuses while it is
+detecting, capturing or recording, or when it is not running on the Pi. Allow about
+10 seconds after the GCS shows `Controller shutting down` before removing power.
+
 Session logs (detectors, decimator, rotations) are under `~/Logs/` — see
 [controller/README.md](../controller/README.md#logs).

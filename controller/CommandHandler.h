@@ -134,6 +134,8 @@ private:
     // Returns false if detection is still Stopping when the wait expires.
     bool _stopDetectionAndWait  (void);
     void _handleTunnelMessage   (const mavlink_message_t& message);
+    // MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN addressed to this component: param2 == 2 powers off the Pi.
+    void _handleCommandLong     (const mavlink_message_t& message);
     void _commandThreadMain     ();
     void _handlePythonPulse     (const TagTrackerDetectorProtocol::Header& header, const TagTrackerDetectorProtocol::PulsePayload& payload);
     // Rotation slices: the dwell's mean pose. Otherwise the pose at the pulse time. Zeroed (no fix) if neither exists.
